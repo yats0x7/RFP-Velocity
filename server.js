@@ -1,6 +1,6 @@
 const express = require("express");
 const multer = require("multer");
-const fs = require("fs");
+// fs is not needed for memory storage
 const csv = require("csv-parser");
 const path = require("path");
 const {
@@ -9,11 +9,15 @@ const {
   chooseBestSku,
   generateProposalHtml,
 } = require("./ai");
-const puppeteer = require("puppeteer");
+const chromium = require("@sparticuz/chromium");
+const puppeteerCore = require("puppeteer-core");
+const puppeteer = require("puppeteer"); // Keep for local parsing if needed, or handle dynamically
 const HTMLtoDOCX = require("html-to-docx");
 
 const app = express();
-const upload = multer({ dest: "uploads/" });
+// Use memory storage for Vercel (read-only filesystem)
+const upload = multer({ storage: multer.memoryStorage() });
+const { Readable } = require("stream");
 
 app.use(express.static("public"));
 app.use(express.json());
@@ -44,7 +48,9 @@ app.post("/api/skus/upload-csv", upload.single("file"), (req, res) => {
   }
 
   const results = [];
-  fs.createReadStream(req.file.path)
+  const stream = Readable.from(req.file.buffer.toString());
+
+  stream
     .pipe(csv())
     .on("data", (data) => {
       // Map CSV columns to our schema (handle loose naming)
@@ -62,14 +68,14 @@ app.post("/api/skus/upload-csv", upload.single("file"), (req, res) => {
     })
     .on("end", () => {
       skus = results;
-      // Cleanup temp file
-      fs.unlinkSync(req.file.path);
+      // No file cleanup needed for memory storage
       res.json({
         message: `Successfully loaded ${skus.length} SKUs`,
         count: skus.length,
       });
     })
     .on("error", (err) => {
+      console.error("CSV Processing Error:", err);
       res.status(500).json({ error: "Failed to process CSV" });
     });
 });
@@ -288,10 +294,22 @@ app.post("/api/rfp/:id/download/pdf", async (req, res) => {
       </html>
     `;
 
-    const browser = await puppeteer.launch({
-      headless: "new",
-      args: ["--no-sandbox", "--disable-setuid-sandbox"],
-    });
+    let browser;
+    if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_VERSION) {
+      // Production / Vercel
+      browser = await puppeteerCore.launch({
+        args: chromium.args,
+        defaultViewport: chromium.defaultViewport,
+        executablePath: await chromium.executablePath(),
+        headless: chromium.headless,
+      });
+    } else {
+      // Local Development
+      browser = await puppeteer.launch({
+        headless: "new",
+        args: ["--no-sandbox", "--disable-setuid-sandbox"],
+      });
+    }
     const page = await browser.newPage();
     await page.setContent(fullHtml, { waitUntil: "networkidle0" });
     const pdfBuffer = await page.pdf({
