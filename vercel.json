@@ -19,8 +19,8 @@
             "destination": "/server.js"
         },
         {
-            "source": "/(.*)",
-            "destination": "/client/index.html"
+            "source": "/((?!api/|assets/|favicon.png|vite.svg).*)",
+            "destination": "/index.html"
         }
     ]
 }
